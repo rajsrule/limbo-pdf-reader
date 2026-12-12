@@ -127,18 +127,6 @@ svg {
 .brand-dot {
   color: var(--violet);
 }
-.titlebar-document {
-  position: absolute;
-  left: 30%;
-  right: 32%;
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #636363;
-  font-size: 11px;
-  pointer-events: none;
-}
 .app-actions {
   display: flex;
   align-items: center;
@@ -161,22 +149,6 @@ svg {
 .tool.selected {
   background: #1f1f1f;
   color: #b3b3b3;
-}
-.window-controls {
-  height: 100%;
-  display: flex;
-}
-.window-controls > button {
-  width: 45px;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  color: #979797;
-  border-radius: 0;
-}
-.window-controls > button.window-close:hover {
-  background: #424242;
-  color: #fff;
 }
 .workspace {
   flex: 1;
@@ -1088,9 +1060,6 @@ svg {
   }
 }
 @media (max-width: 650px) {
-  .titlebar-document {
-    display: none;
-  }
   .brand {
     padding: 0 10px;
     font-size: 19px;
@@ -1103,9 +1072,6 @@ svg {
   .app-actions > .tool {
     min-width: 29px;
     padding: 0 4px;
-  }
-  .window-controls > button {
-    width: 33px;
   }
   .welcome-content {
     padding-top: 35px;

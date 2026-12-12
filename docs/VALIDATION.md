@@ -1,5 +1,10 @@
 # Validation — Limbo
 
+## 0.2.2
+
+- A local WebView2 crash report recorded an access violation in the RTSS overlay hook in the browser process just after Limbo was ready.
+- Rust and headless reader checks passed. The Windows build uses the native dark frame for both the main window and detached readers. Manual confirmation of the RTSS exclusion and Windows controls on the affected desktop is pending.
+
 ## 0.2.1
 
 - LibreOffice 26.8.3 generated static PDFs from PPTX, DOCX, and XLSX fixtures with Unicode filenames. The Rust integration test compared each source before and after conversion.

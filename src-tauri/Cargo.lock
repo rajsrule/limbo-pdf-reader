@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "limbo-document-reader"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "roxmltree",
  "serde",
@@ -2083,6 +2083,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "webview2-com",
+ "windows-core 0.62.2",
  "windows-sys 0.59.0",
  "zip 4.6.1",
 ]

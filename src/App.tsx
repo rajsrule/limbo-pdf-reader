@@ -63,8 +63,7 @@ export default function App() {
       y: number;
     } | null>(null),
     [dragging, setDragging] = useState(false);
-  const [maximized, setMaximized] = useState(false),
-    [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [transferring, setTransferring] = useState(false);
   const [updates, setUpdates] = useState(false);
   const [available, setAvailable] = useState<Available | null>(null);
@@ -94,8 +93,7 @@ export default function App() {
       void invoke("window_ready").catch(onError);
     }
   };
-  const appWindow = useRef(desktop ? getCurrentWindow() : null),
-    maximize = useRef<HTMLButtonElement>(null);
+  const appWindow = useRef(desktop ? getCurrentWindow() : null);
   const onError = useCallback((error: unknown) => {
     console.error(error);
     setToast(String(error).replace(/^Error: /, ""));
@@ -449,11 +447,6 @@ export default function App() {
             if (event.payload) void invoke("window_focused");
           }),
         );
-        keep(
-          await appWindow.current!.onResized(() => {
-            void appWindow.current!.isMaximized().then(setMaximized);
-          }),
-        );
         const payload = await invoke<{
           documents: DocumentInfo[];
           reading: Record<string, ReadingState>;
@@ -607,22 +600,15 @@ export default function App() {
       stopPreview();
     };
   }, [dialog]);
-  useEffect(() => {
-    if (!desktop || !maximize.current) return;
-    const updateRect = () => {
-      const r = maximize.current!.getBoundingClientRect();
-      void invoke("set_caption_rect", {
-        rect: { x: r.x, y: r.y, width: r.width, height: r.height },
-      }).catch(onError);
-    };
-    const observer = new ResizeObserver(updateRect);
-    observer.observe(document.documentElement);
-    updateRect();
-    return () => observer.disconnect();
-  }, [focusMode]);
   const activeName = groups[focused]?.tabs.find(
     (t) => t.info.id === groups[focused].active,
   )?.info.name;
+  useEffect(() => {
+    const title = activeName
+      ? `${activeName} — Limbo Document Reader`
+      : "Limbo Document Reader";
+    void appWindow.current?.setTitle(title).catch(onError);
+  }, [activeName, onError]);
   return (
     <div
       className={`app ${focusMode ? "focus-mode" : ""}`}
@@ -646,22 +632,12 @@ export default function App() {
         );
       }}
     >
-      <header
-        className="titlebar"
-        data-tauri-drag-region
-        onDoubleClick={(event) => {
-          if ((event.target as HTMLElement).closest("button")) return;
-          void appWindow.current?.toggleMaximize();
-        }}
-      >
-        <div className="brand" data-tauri-drag-region>
-          <span data-tauri-drag-region>
+      <header className="titlebar">
+        <div className="brand">
+          <span>
             limbo<span className="brand-dot">.</span>
           </span>
         </div>
-        <span className="titlebar-document" data-tauri-drag-region>
-          {activeName || ""}
-        </span>
         <div className="app-actions">
           <ToolButton
             icon="open"
@@ -726,30 +702,6 @@ export default function App() {
               </div>
             )}
           </div>
-        </div>
-        <div className="window-controls">
-          <button
-            aria-label="Minimize window"
-            onClick={() => void appWindow.current?.minimize()}
-          >
-            <Icon name="minimize" size={16} />
-          </button>
-          <button
-            ref={maximize}
-            aria-label={maximized ? "Restore window" : "Maximize window"}
-            onClick={() =>
-              void appWindow.current?.toggleMaximize().catch(onError)
-            }
-          >
-            <Icon name={maximized ? "restore" : "maximize"} size={14} />
-          </button>
-          <button
-            className="window-close"
-            aria-label="Close window"
-            onClick={() => void appWindow.current?.close()}
-          >
-            <Icon name="close" size={17} />
-          </button>
         </div>
       </header>
       <main

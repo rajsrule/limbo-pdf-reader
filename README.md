@@ -17,6 +17,8 @@ Use the app menu → **Check for updates** → **Install update**. The app conta
 
 If Limbo cannot start, try the fresh profile option in its startup dialog. The startup log is at `%LOCALAPPDATA%\LimboDocumentReader\startup.log`. WebView2 profiles are stored separately from drafts and reading positions.
 
+If Limbo opens to a black window while RivaTuner Statistics Server is running, add `msedgewebview2.exe` to RTSS and set its **Application detection level** to **None**. The executable is under `C:\Program Files (x86)\Microsoft\EdgeWebView\Application\<version>\` for a system-wide Evergreen installation. Reopen Limbo normally from Start. Updating RTSS can also help if your version has a compatibility fix.
+
 ## Reading
 
 - **Office:** PPTX, DOCX, and XLSX open as PDF previews with search, selection, thumbnails, bookmarks, color modes, printing, and markup. Save highlights and comments locally or export them as an annotated PDF. Slides are static, and Excel uses sheet print layouts. Fonts and layouts can differ from Microsoft Office. Files with linked resources, macros, or embedded objects can be exported to PDF first. The lightweight installer can use **Locate LibreOffice** for a custom installation.

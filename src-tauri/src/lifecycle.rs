@@ -21,6 +21,7 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(8);
 #[derive(Default)]
 pub(crate) struct Lifecycle {
     ui: Mutex<HashSet<String>>,
+    failed_webviews: Mutex<HashSet<String>>,
     closing: Mutex<HashSet<String>>,
     saves: Mutex<HashMap<String, (String, oneshot::Sender<Result<(), String>>)>>,
     profile: Mutex<PathBuf>,
@@ -228,6 +229,113 @@ pub(crate) fn watchdog(app: tauri::AppHandle) {
     });
 }
 
+#[cfg(windows)]
+pub(crate) fn monitor_webview(window: &WebviewWindow) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
+    use windows_core::Interface;
+
+    let app = window.app_handle().clone();
+    let label = window.label().to_owned();
+    if let Err(error) = window.with_webview(move |view| unsafe {
+        let result = view.controller().CoreWebView2().and_then(|core| {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                args.ProcessFailedKind(&mut kind)?;
+                let mut detail = String::new();
+                if let Ok(args2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                    let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON::default();
+                    let mut code = 0;
+                    if args2.Reason(&mut reason).is_ok() && args2.ExitCode(&mut code).is_ok() {
+                        detail = format!(" reason={} exit=0x{:08x}", reason.0, code as u32);
+                    }
+                }
+                let mut module = String::new();
+                if let Ok(args3) = args.cast::<ICoreWebView2ProcessFailedEventArgs3>() {
+                    let mut path = windows_core::PWSTR::null();
+                    if args3.FailureSourceModulePath(&mut path).is_ok() && !path.is_null() {
+                        let path = webview2_com::take_pwstr(path);
+                        if let Some(name) = std::path::Path::new(&path).file_name() {
+                            module = name.to_string_lossy().into_owned();
+                        }
+                    }
+                }
+                log(&format!(
+                    "WebView2 process failed: window={label} kind={}{detail} module={module}",
+                    kind.0
+                ));
+                if matches!(
+                    kind,
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                        | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                ) {
+                    let app = app.clone();
+                    let label = label.clone();
+                    // Let WebView2 finish delivering the event before using its window.
+                    tauri::async_runtime::spawn(async move {
+                        webview_failed(&app, &label, &module);
+                    });
+                }
+                Ok(())
+            }));
+            let mut token = 0;
+            core.add_ProcessFailed(&handler, &mut token)
+        });
+        if let Err(error) = result {
+            log(&format!(
+                "Could not subscribe to WebView2 failures: {error}"
+            ));
+        }
+    }) {
+        log(&format!(
+            "Could not access the WebView2 controller: {error}"
+        ));
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn monitor_webview(_window: &WebviewWindow) {}
+
+#[cfg(windows)]
+fn webview_failed(app: &tauri::AppHandle, label: &str, module: &str) {
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    let state = app.state::<Lifecycle>();
+    let ready = state.ui.lock().unwrap().contains(label);
+    let help = if module.eq_ignore_ascii_case("RTSSHooks64.dll")
+        || module.eq_ignore_ascii_case("RTSSHooks.dll")
+    {
+        "RivaTuner Statistics Server's overlay was involved. In RTSS, set Application detection level to None for msedgewebview2.exe, then reopen Limbo."
+    } else {
+        "If this keeps happening, try excluding msedgewebview2.exe from any FPS overlays before reopening Limbo."
+    };
+    if !ready {
+        if label == "main" {
+            startup_failed(
+                app.clone(),
+                &format!("WebView2 stopped during startup.\n\n{help}"),
+            );
+        } else {
+            let _ = window.destroy();
+        }
+        return;
+    }
+    if !state.failed_webviews.lock().unwrap().insert(label.into()) {
+        return;
+    }
+    app.dialog()
+        .message(format!(
+            "WebView2 stopped displaying this Limbo window. Your last saved drafts are still available.\n\n{help}\n\nStartup log: %LOCALAPPDATA%\\LimboDocumentReader\\startup.log"
+        ))
+        .title(TITLE)
+        .parent(&window)
+        .buttons(MessageDialogButtons::OkCustom("Close window".into()))
+        .show(move |_| {
+            let _ = window.destroy();
+        });
+}
+
 pub(crate) fn startup_failed(app: tauri::AppHandle, message: &str) {
     let state = app.state::<Lifecycle>();
     if state.startup_failed.swap(true, Ordering::AcqRel) {
@@ -269,12 +377,15 @@ pub(crate) fn startup_failed(app: tauri::AppHandle, message: &str) {
 
 #[tauri::command]
 pub(crate) fn ui_ready(window: WebviewWindow, state: State<Lifecycle>) -> Result<(), String> {
-    window.show().map_err(err)?;
     state
         .ui
         .lock()
         .map_err(err)?
         .insert(window.label().to_string());
+    if let Err(error) = window.show() {
+        state.ui.lock().unwrap().remove(window.label());
+        return Err(err(error));
+    }
     if window.label() == "main" {
         log("main UI ready");
     }
@@ -330,9 +441,16 @@ pub(crate) fn save_finished(
 
 pub(crate) async fn save_all(app: &tauri::AppHandle) -> Result<(), String> {
     let windows = app.webview_windows();
+    let state = app.state::<Lifecycle>();
     if windows
         .keys()
-        .any(|label| !app.state::<Lifecycle>().ui.lock().unwrap().contains(label))
+        .any(|label| state.failed_webviews.lock().unwrap().contains(label))
+    {
+        return Err("Close the failed reader window before updating.".into());
+    }
+    if windows
+        .keys()
+        .any(|label| !state.ui.lock().unwrap().contains(label))
     {
         return Err("A Limbo window is still opening. Try again when it is ready.".into());
     }
@@ -358,7 +476,9 @@ pub(crate) fn release_ui(app: &tauri::AppHandle) {
 pub(crate) fn on_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let state = window.state::<Lifecycle>();
     let label = window.label().to_owned();
-    if !state.ui.lock().unwrap().contains(&label) {
+    if state.failed_webviews.lock().unwrap().contains(&label)
+        || !state.ui.lock().unwrap().contains(&label)
+    {
         return;
     }
     api.prevent_close();
@@ -377,12 +497,22 @@ pub(crate) fn on_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
                 let _ = webview.destroy();
             }
             Err(error) => {
+                if webview
+                    .state::<Lifecycle>()
+                    .failed_webviews
+                    .lock()
+                    .unwrap()
+                    .contains(&label)
+                {
+                    return;
+                }
                 let app = webview.app_handle().clone();
                 app.dialog()
                     .message(format!(
                         "Limbo could not save the latest changes.\n\n{error}"
                     ))
                     .title(TITLE)
+                    .parent(&webview)
                     .buttons(MessageDialogButtons::OkCancelCustom(
                         "Close with last saved draft".into(),
                         "Keep open".into(),
@@ -411,6 +541,7 @@ pub(crate) fn on_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
 pub(crate) fn destroyed(app: &tauri::AppHandle, label: &str) {
     let state = app.state::<Lifecycle>();
     state.ui.lock().unwrap().remove(label);
+    state.failed_webviews.lock().unwrap().remove(label);
     state.closing.lock().unwrap().remove(label);
     state.saves.lock().unwrap().remove(label);
 }

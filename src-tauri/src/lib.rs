@@ -1,8 +1,8 @@
 mod formats;
 mod lifecycle;
 mod office;
-mod snap;
 mod updates;
+mod window_chrome;
 use formats::{Converted, Kind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -462,8 +462,7 @@ async fn transfer_document(
             .data_directory(lifecycle::profile(&app))
             .inner_size(1000.0, 760.0)
             .min_inner_size(360.0, 360.0)
-            .decorations(false)
-            .shadow(false)
+            .theme(Some(tauri::Theme::Dark))
             .background_color(tauri::window::Color(0, 0, 0, 255))
             .on_navigation(|url| {
                 url.host_str().is_some_and(|host| {
@@ -473,7 +472,8 @@ async fn transfer_document(
             .build();
     let outcome = match destination {
         Ok(target) => {
-            snap::install(&target);
+            window_chrome::apply(&target);
+            lifecycle::monitor_webview(&target);
             match tokio::time::timeout(std::time::Duration::from_secs(25), receiver).await {
                 Ok(Ok(())) => return Ok(()),
                 _ => {
@@ -603,7 +603,6 @@ pub fn run() {
             window_focused,
             close_document,
             transfer_document,
-            snap::set_caption_rect,
             lifecycle::ui_ready,
             lifecycle::save_finished,
             office::prepare_office,
@@ -627,7 +626,8 @@ pub fn run() {
                 .build()
             {
                 Ok(window) => {
-                    snap::install(&window);
+                    window_chrome::apply(&window);
+                    lifecycle::monitor_webview(&window);
                 }
                 Err(error) => lifecycle::startup_failed(
                     handle.clone(),

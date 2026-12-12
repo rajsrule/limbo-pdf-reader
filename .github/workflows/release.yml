@@ -46,7 +46,10 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/prepare-release.ps1 -Publishable:('${{ github.ref_type }}' -eq 'tag')
-      - run: npm run bundle:windows
+      - name: Prepare Office runtime
+        shell: pwsh
+        run: ./scripts/prepare-office.ps1
+      - run: npm run tauri bundle -- --bundles nsis --config src-tauri/tauri.office-bundle.json
       - name: Prepare full download
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
