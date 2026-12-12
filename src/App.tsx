@@ -476,13 +476,30 @@ export default function App() {
     const keydown = (event: KeyboardEvent) => {
       if (saveLock.current) return;
       const input = (event.target as HTMLElement)?.closest(
-        'input,textarea,[contenteditable="true"]',
+        'input,textarea,select,[contenteditable="true"]',
       );
       const ctrl = event.ctrlKey || event.metaKey;
       if (dialog) {
         if (event.key === "Escape") {
           dialog.resolve(null);
           setDialog(null);
+        }
+        return;
+      }
+      if (
+        !event.defaultPrevented &&
+        !ctrl &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !input &&
+        (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      ) {
+        const reader = activeReader();
+        if (reader?.navigate) {
+          event.preventDefault();
+          reader.navigate(
+            reader.state().page + (event.key === "ArrowRight" ? 1 : -1),
+          );
         }
         return;
       }
@@ -719,8 +736,10 @@ export default function App() {
           </button>
           <button
             ref={maximize}
-            aria-label="Maximize window"
-            onClick={() => void appWindow.current?.toggleMaximize()}
+            aria-label={maximized ? "Restore window" : "Maximize window"}
+            onClick={() =>
+              void appWindow.current?.toggleMaximize().catch(onError)
+            }
           >
             <Icon name={maximized ? "restore" : "maximize"} size={14} />
           </button>
@@ -756,10 +775,14 @@ export default function App() {
                 aria-valuenow={ratio}
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === "ArrowLeft")
-                    setRatio((r) => Math.max(20, r - 2));
-                  if (e.key === "ArrowRight")
-                    setRatio((r) => Math.min(80, r + 2));
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setRatio((r) =>
+                      e.key === "ArrowLeft"
+                        ? Math.max(20, r - 2)
+                        : Math.min(80, r + 2),
+                    );
+                  }
                 }}
                 onDoubleClick={() => setRatio(50)}
                 onPointerDown={(event) => {
@@ -1112,6 +1135,7 @@ export default function App() {
                 ["Bookmark page", "Ctrl+D"],
                 ["Hold original colors", "\\"],
                 ["Print", "Ctrl+P"],
+                ["Previous / next page", "← / →"],
                 ["Fullscreen", "F11"],
                 ["Windows Snap Layouts", "Win+Z"],
                 ["Snap window left / right", "Win+← / →"],

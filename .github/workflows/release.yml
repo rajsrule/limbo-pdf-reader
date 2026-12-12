@@ -39,13 +39,21 @@ jobs:
       - run: npm run test:e2e
       - run: node scripts/check-export.mjs
       - run: npm run tauri build -- --bundles nsis
-      - name: Prepare download
+      - name: Prepare lightweight download
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: pwsh
         run: |
           ./scripts/prepare-release.ps1 -Publishable:('${{ github.ref_type }}' -eq 'tag')
+      - run: npm run bundle:windows
+      - name: Prepare full download
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          ./scripts/prepare-release.ps1 -Full -Publishable:('${{ github.ref_type }}' -eq 'tag')
       - uses: actions/upload-artifact@v4
         with:
           name: Limbo-Windows-x64
@@ -57,7 +65,9 @@ jobs:
         shell: pwsh
         run: |
           $assets = @('artifacts/release/Limbo-Setup.exe', 'artifacts/release/SHA256SUMS.txt',
-                      'artifacts/release/latest.json', 'artifacts/release/Limbo-Setup.exe.sig')
+                      'artifacts/release/latest.json', 'artifacts/release/Limbo-Setup.exe.sig',
+                      'artifacts/release/Limbo-Full-Setup.exe', 'artifacts/release/Limbo-Full-Setup.exe.sig',
+                      'artifacts/release/latest-full.json')
           $draft = gh release view $env:GITHUB_REF_NAME --json isDraft --jq '.isDraft' 2>$null
           if ($LASTEXITCODE -eq 0) {
             if ($draft -ne 'true') {

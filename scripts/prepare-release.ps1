@@ -1,4 +1,4 @@
-param([switch]$Publishable)
+param([switch]$Publishable, [switch]$Full)
 
 $ErrorActionPreference = 'Stop'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -11,10 +11,17 @@ if ($Publishable -and $env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME -ne "v$vers
 }
 $installer = Get-Item "src-tauri/target/release/bundle/nsis/Limbo_${version}_x64-setup.exe"
 $output = New-Item -ItemType Directory -Force artifacts/release
-$setup = Join-Path $output.FullName 'Limbo-Setup.exe'
+$installerName = if ($Full) { 'Limbo-Full-Setup.exe' } else { 'Limbo-Setup.exe' }
+$manifestName = if ($Full) { 'latest-full.json' } else { 'latest.json' }
+$setup = Join-Path $output.FullName $installerName
 Copy-Item -LiteralPath $installer.FullName -Destination $setup -Force
 $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  Limbo-Setup.exe" | Set-Content (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8NoBOM
+$checksums = Join-Path $output.FullName 'SHA256SUMS.txt'
+if ($Full) {
+    Add-Content $checksums "$hash  $installerName" -Encoding utf8NoBOM
+} else {
+    "$hash  $installerName" | Set-Content $checksums -Encoding utf8NoBOM
+}
 if (!$Publishable) { return }
 if (!$env:TAURI_SIGNING_PRIVATE_KEY -and !$env:TAURI_SIGNING_PRIVATE_KEY_PATH) {
     throw 'Set the Tauri updater signing key before preparing a public release.'
@@ -27,8 +34,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Installer signing failed.' }
     pub_date = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     platforms = @{
         'windows-x86_64' = @{
-            url = "https://github.com/rajsrule/limbo-pdf-reader/releases/download/v$version/Limbo-Setup.exe"
+            url = "https://github.com/rajsrule/limbo-pdf-reader/releases/download/v$version/$installerName"
             signature = (Get-Content -LiteralPath "$setup.sig" -Raw).Trim()
         }
     }
-} | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $output.FullName 'latest.json') -Encoding utf8NoBOM
+} | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $output.FullName $manifestName) -Encoding utf8NoBOM

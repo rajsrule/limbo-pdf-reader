@@ -179,7 +179,7 @@ fn open_file(app: &tauri::AppHandle, path: &str, owner: &str) -> Result<Document
     hash.update(&header[..n]);
     let identity = format!("{:x}", hash.finalize());
     let mut history = recents(app);
-    let draft_changed = kind == Kind::Pdf
+    let draft_changed = kind.supports_pdf_markup()
         && history
             .iter()
             .find(|r| r.path == path_string)
@@ -349,8 +349,8 @@ fn write_draft(
     };
     let mut sessions = store.sessions.lock().map_err(err)?;
     let info = &owned(&mut sessions, id, &window)?.info;
-    if info.kind != Kind::Pdf {
-        return Err("Annotations can only be saved for PDF files.".into());
+    if !info.kind.supports_pdf_markup() {
+        return Err("This document does not support PDF annotations.".into());
     }
     if !bytes.starts_with(b"%PDF-") {
         return Err("The annotation draft was not a PDF.".into());
@@ -367,8 +367,8 @@ fn export_document(
 ) -> Result<(), String> {
     let mut sessions = store.sessions.lock().map_err(err)?;
     let session = owned(&mut sessions, &id, &window)?;
-    if session.info.kind != Kind::Pdf {
-        return Err("Annotated export is available for PDF files.".into());
+    if !session.info.kind.supports_pdf_markup() {
+        return Err("This document does not support annotated PDF export.".into());
     }
     let destination = PathBuf::from(&path);
     if !destination.is_absolute() {
@@ -383,7 +383,7 @@ fn export_document(
     };
     if comparable.to_string_lossy().to_lowercase() == session.info.path.to_lowercase() {
         return Err(
-            "Choose a different filename. Limbo exports a copy and preserves your original PDF."
+            "Choose a different filename. Limbo exports a copy and preserves the original document."
                 .into(),
         );
     }

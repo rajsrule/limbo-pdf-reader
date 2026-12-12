@@ -48,7 +48,17 @@ fn executable(path: &Path) -> Option<PathBuf> {
     cli.is_file().then_some(cli)
 }
 
+pub(crate) fn bundled(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path()
+        .resource_dir()
+        .ok()
+        .and_then(|dir| executable(&dir.join("office-runtime/program/soffice.com")))
+}
+
 fn locate(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(exe) = bundled(app) {
+        return Ok(exe);
+    }
     let selected = crate::data_dir(app)
         .ok()
         .and_then(|dir| fs::read_to_string(dir.join("libreoffice-path")).ok());
@@ -56,7 +66,7 @@ fn locate(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .chain(["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os)
             .map(|base| PathBuf::from(base).join("LibreOffice/program/soffice.com")))
         .find_map(|path| executable(&path))
-        .ok_or_else(|| "LibreOffice is required to preview this file. Install it or locate an existing installation.".into())
+        .ok_or_else(|| "Limbo’s Office converter is missing. Install Limbo Full, or locate an existing LibreOffice installation.".into())
 }
 
 #[tauri::command]

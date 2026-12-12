@@ -127,6 +127,13 @@ test("tabs split, independent navigation, merge, and search", async ({
   await expect(page.locator(".loading-overlay")).toHaveCount(0);
   const readers = page.locator(".reader");
   await readers.nth(1).getByLabel("Page number", { exact: true }).fill("2");
+  await page.keyboard.press("ArrowLeft");
+  await expect(readers.nth(1).getByLabel("Page number")).toHaveValue("2");
+  await readers.nth(1).locator(".viewer-container").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(readers.nth(1).getByLabel("Page number")).toHaveValue("1");
+  await page.keyboard.press("ArrowRight");
+  await expect(readers.nth(1).getByLabel("Page number")).toHaveValue("2");
   await expect(
     readers.nth(0).getByLabel("Page number", { exact: true }),
   ).toHaveValue("1");

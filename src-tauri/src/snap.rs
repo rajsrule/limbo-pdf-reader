@@ -20,7 +20,11 @@ mod native {
             Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE},
             Gdi::*,
         },
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+        UI::{
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
+            WindowsAndMessaging::*,
+        },
     };
     struct Hook {
         original: isize,
@@ -29,6 +33,17 @@ mod native {
     static HOOKS: OnceLock<Mutex<HashMap<isize, Hook>>> = OnceLock::new();
     static RECTS: OnceLock<Mutex<HashMap<isize, CaptionRect>>> = OnceLock::new();
     static BUTTONS: OnceLock<Mutex<HashMap<isize, isize>>> = OnceLock::new();
+    unsafe fn over_maximize(parent: HWND, point: POINT) -> bool {
+        let scale = GetDpiForWindow(parent) as f64 / 96.0;
+        let rect = RECTS
+            .get()
+            .and_then(|r| r.lock().ok()?.get(&(parent as isize)).copied())
+            .unwrap_or_default();
+        (point.x as f64) >= rect.x * scale
+            && (point.x as f64) < (rect.x + rect.width) * scale
+            && (point.y as f64) >= rect.y * scale
+            && (point.y as f64) < (rect.y + rect.height) * scale
+    }
     unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         let (original, parent) = {
             let hooks = HOOKS.get().unwrap().lock().unwrap();
@@ -80,15 +95,7 @@ mod native {
             };
             ScreenToClient(parent, &mut point);
             let scale = GetDpiForWindow(parent) as f64 / 96.0;
-            let rect = RECTS
-                .get()
-                .and_then(|r| r.lock().ok()?.get(&(parent as isize)).copied())
-                .unwrap_or_default();
-            if (point.x as f64) >= rect.x * scale
-                && (point.x as f64) < (rect.x + rect.width) * scale
-                && (point.y as f64) >= rect.y * scale
-                && (point.y as f64) < (rect.y + rect.height) * scale
-            {
+            if over_maximize(parent, point) {
                 return if hwnd == parent {
                     HTMAXBUTTON as isize
                 } else {
@@ -124,17 +131,23 @@ mod native {
             }
         }
         if hwnd == parent && message == WM_NCLBUTTONDOWN && w == HTMAXBUTTON as usize {
+            SetCapture(parent);
             return 0;
         }
-        if hwnd == parent && message == WM_NCLBUTTONUP && w == HTMAXBUTTON as usize {
-            ShowWindow(
-                parent,
-                if IsZoomed(parent) != 0 {
-                    SW_RESTORE
+        if hwnd == parent && message == WM_LBUTTONUP && GetCapture() == parent {
+            let point = POINT {
+                x: (l as i16) as i32,
+                y: ((l >> 16) as i16) as i32,
+            };
+            ReleaseCapture();
+            if over_maximize(parent, point) {
+                let command = if IsZoomed(parent) != 0 {
+                    SC_RESTORE
                 } else {
-                    SW_MAXIMIZE
-                },
-            );
+                    SC_MAXIMIZE
+                };
+                SendMessageW(parent, WM_SYSCOMMAND, command as usize, 0);
+            }
             return 0;
         }
         let result = CallWindowProcW(

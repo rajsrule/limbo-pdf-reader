@@ -1,5 +1,10 @@
 # Validation — Limbo
 
+## 0.2.1
+
+- LibreOffice 26.8.3 generated static PDFs from PPTX, DOCX, and XLSX fixtures with Unicode filenames. The Rust integration test compared each source before and after conversion.
+- The reader's 11 browser regressions passed, and the annotated PDF passed an independent parser check. The split-pane regression also passed with the new Left and Right shortcuts and verified that a focused page-number input keeps its normal arrow-key behavior.
+
 ## 0.2.0
 
 - The published Windows installer upgraded 0.1.2 in place. It migrated the executable to `limbo-document-reader.exe`, registered PPTX in Open with, and preserved the PDF default. The reinstalled published build reached WebView2 ready state, received a PDF from a second launch, and closed through the native close handler.

@@ -22,8 +22,7 @@ import {
 import type { ReaderHandle } from "./types";
 
 type Props = ComponentProps<typeof Reader>;
-const libreOffice =
-  "https://www.libreoffice.org/download/download-libreoffice/";
+const releases = "https://github.com/rajsrule/limbo-pdf-reader/releases/latest";
 
 export const OfficeReader = forwardRef<ReaderHandle, Props>(
   function OfficeReader(props, ref) {
@@ -36,7 +35,11 @@ export const OfficeReader = forwardRef<ReaderHandle, Props>(
     useImperativeHandle(ref, () => ({
       state: () => inner.current?.state() || tab.state,
       flush: () => inner.current?.flush() || Promise.resolve(),
+      navigate: (page) => inner.current?.navigate?.(page),
       search: (query) => inner.current?.search?.(query),
+      export: async () => {
+        await inner.current?.export?.();
+      },
       print: async () => {
         await inner.current?.print?.();
       },
@@ -91,14 +94,27 @@ export const OfficeReader = forwardRef<ReaderHandle, Props>(
             <p role="status">{error}</p>
             {desktop && (
               <div className="preview-actions">
-                <button
-                  onClick={() => void externalLink(libreOffice).catch(onError)}
-                >
-                  Get LibreOffice
-                </button>
-                <button onClick={() => void locate().catch(onError)}>
-                  Locate LibreOffice
-                </button>
+                {error.includes("Office converter is missing") && (
+                  <>
+                    <button
+                      onClick={() => void externalLink(releases).catch(onError)}
+                    >
+                      Get Limbo Full
+                    </button>
+                    <button
+                      onClick={() =>
+                        void externalLink(
+                          "https://www.libreoffice.org/download/",
+                        ).catch(onError)
+                      }
+                    >
+                      Get LibreOffice
+                    </button>
+                    <button onClick={() => void locate().catch(onError)}>
+                      Locate LibreOffice
+                    </button>
+                  </>
+                )}
                 <button onClick={() => retry((value) => value + 1)}>
                   Retry
                 </button>

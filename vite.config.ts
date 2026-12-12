@@ -9,6 +9,7 @@ export default defineConfig({
     watch: {
       ignored: [
         "**/.tools/**",
+        "**/.cache/**",
         "**/src-tauri/**",
         "**/tests/**",
         "**/docs/**",

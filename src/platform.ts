@@ -236,7 +236,7 @@ export async function writeDraft(info: DocumentInfo, bytes: Uint8Array) {
 export async function exportPdf(info: DocumentInfo, bytes: Uint8Array) {
   if (desktop) {
     const path = await save({
-      defaultPath: info.name.replace(/\.pdf$/i, "") + " — annotated.pdf",
+      defaultPath: info.name.replace(/\.[^.]+$/, "") + " — annotated.pdf",
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
     if (path)
@@ -251,7 +251,7 @@ export async function exportPdf(info: DocumentInfo, bytes: Uint8Array) {
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = info.name.replace(/\.pdf$/i, "") + " — annotated.pdf";
+    a.download = info.name.replace(/\.[^.]+$/, "") + " — annotated.pdf";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }

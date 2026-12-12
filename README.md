@@ -6,9 +6,12 @@
 
 ## Install
 
-Download **[Limbo-Setup.exe from Releases](https://github.com/rajsrule/limbo-pdf-reader/releases/latest)** and run it. Close any older Limbo windows first, then open **Limbo** from Start. Limbo installs for your Windows account and adds **Limbo Document Reader** to Explorer’s **Open with** options without changing your default apps.
+Download a Windows 11 x64 installer from [GitHub Releases](https://github.com/rajsrule/limbo-pdf-reader/releases/latest).
 
-Windows 11 x64 is the initial target. The installer uses Microsoft Edge WebView2 already installed on most Windows 11 systems and can obtain it from Microsoft if missing. Reading works offline after setup. Initial releases are unsigned and may show a Windows reputation warning.
+- **Limbo-Setup.exe** is the lightweight download. It uses an existing LibreOffice install for Office files and downloads WebView2 if Windows needs it.
+- **Limbo-Full-Setup.exe** includes a private LibreOffice converter and the offline WebView2 installer. Choose it to open Office files without a separate download. LibreOffice runs only when Limbo prepares an Office preview.
+
+Close older Limbo windows, run the installer, and open **Limbo** from Start. Limbo installs for your Windows account and adds **Limbo Document Reader** to Explorer’s **Open with** options. The installers use a signed in-app update feed. The Windows executables currently lack an Authenticode signature and can trigger a SmartScreen warning.
 
 Use the app menu → **Check for updates** → **Install update**. The app contacts GitHub only when you check or install. Install 0.2.0 manually if you’re on 0.1.2 or earlier.
 
@@ -16,7 +19,7 @@ If Limbo cannot start, try the fresh profile option in its startup dialog. The s
 
 ## Reading
 
-- **Office:** PPTX, DOCX, and XLSX open as read-only pages using [LibreOffice](https://www.libreoffice.org/download/), installed separately. Use **Locate LibreOffice** if it’s in a custom folder. Slides are static and Excel uses sheet print layouts. Fonts and layouts can differ from Microsoft Office. Documents with external media, macros, or embedded objects can be exported to PDF and opened in Limbo.
+- **Office:** PPTX, DOCX, and XLSX open as PDF previews with search, selection, thumbnails, bookmarks, color modes, printing, and markup. Save highlights and comments locally or export them as an annotated PDF. Slides are static, and Excel uses sheet print layouts. Fonts and layouts can differ from Microsoft Office. Files with linked resources, macros, or embedded objects can be exported to PDF first. The lightweight installer can use **Locate LibreOffice** for a custom installation.
 - **Images and text:** PNG, JPEG, WebP, BMP and GIF support fit, zoom, and rotation. TXT and Markdown support find and wrapping. Markdown skips raw HTML and remote images.
 
 - **Smart Dark:** neutral paper becomes black and neutral ink becomes soft white, while colors and embedded images retain their original pixels. Already-dark pages, scans, and complex artwork are preserved. Choose **Original** or **Full Invert** whenever needed; hold the floating **Original** button or **\\** for a temporary comparison.
@@ -40,6 +43,7 @@ Right-click a tab → **Move to new window**, or press **Ctrl+Shift+N**. You can
 |---|---|
 | Open PDF | Ctrl+O |
 | Find | Ctrl+F |
+| Previous / next page | ← / → |
 | Save local draft | Ctrl+S |
 | Export annotated copy | Ctrl+Shift+S |
 | Split / merge panes | Ctrl+\\ |
@@ -75,6 +79,8 @@ Build the installer:
 cargo fetch --manifest-path src-tauri/Cargo.toml --locked
 node scripts/notices.mjs
 npm run tauri build -- --bundles nsis
+# Or build the full offline installer (requires PowerShell 7).
+npm run bundle:windows
 ```
 
 The setup executable appears under `src-tauri/target/release/bundle/nsis/`. See [Publishing a release](docs/PUBLISHING.md) for signing and release steps.

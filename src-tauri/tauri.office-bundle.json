@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "resources": {
+      "../.cache/office-runtime-26.8.3/": "office-runtime/"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      }
+    }
+  }
+}

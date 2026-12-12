@@ -48,8 +48,18 @@ pub(crate) async fn check_update(app: tauri::AppHandle) -> Result<Option<Availab
     let state = app.state::<Updates>();
     let _busy = Busy::acquire(&state.busy)?;
     *state.available.lock().map_err(err)? = None;
+    let bundled = crate::office::bundled(&app).is_some();
+    let (manifest, installer) = if bundled {
+        ("latest-full.json", "Limbo-Full-Setup.exe")
+    } else {
+        ("latest.json", "Limbo-Setup.exe")
+    };
+    let endpoint =
+        format!("https://github.com/rajsrule/limbo-pdf-reader/releases/latest/download/{manifest}");
     let updater = app
         .updater_builder()
+        .endpoints(vec![endpoint.parse().map_err(err)?])
+        .map_err(err)?
         .timeout(Duration::from_secs(15))
         .version_comparator(|current, release| {
             release.version.pre.is_empty() && release.version > current
@@ -64,7 +74,7 @@ pub(crate) async fn check_update(app: tauri::AppHandle) -> Result<Option<Availab
         return Ok(None);
     };
     let expected = format!(
-        "https://github.com/rajsrule/limbo-pdf-reader/releases/download/v{}/Limbo-Setup.exe",
+        "https://github.com/rajsrule/limbo-pdf-reader/releases/download/v{}/{installer}",
         update.version
     );
     if update.download_url.as_str() != expected {
@@ -99,7 +109,7 @@ pub(crate) async fn install_update(
         .map_err(err)?
         .clone()
         .ok_or("Check for updates first.")?;
-    update.timeout = Some(Duration::from_secs(180));
+    update.timeout = Some(Duration::from_secs(1800));
     let mut received = 0usize;
     let installer = update
         .download(

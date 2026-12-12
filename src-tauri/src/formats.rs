@@ -15,6 +15,10 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    pub fn supports_pdf_markup(self) -> bool {
+        self == Self::Pdf || self.office().is_some()
+    }
+
     pub fn detect(path: &Path, header: &[u8], size: u64) -> Result<Self, String> {
         let extension = path
             .extension()

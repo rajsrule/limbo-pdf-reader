@@ -1,6 +1,6 @@
 {
   "name": "limbo-pdf-reader",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -13,6 +13,7 @@
     "prepare:pdf": "node scripts/prepare-pdf.mjs",
     "postinstall": "node scripts/prepare-pdf.mjs",
     "tauri": "tauri",
+    "bundle:windows": "pwsh -NoProfile -File scripts/prepare-office.ps1 && tauri build --bundles nsis --config src-tauri/tauri.office-bundle.json",
     "fixtures": "node scripts/fixtures.mjs"
   },
   "dependencies": {
