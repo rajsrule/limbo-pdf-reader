@@ -1,13 +1,8 @@
-Limbo 0.1.2 revises the reading interface and annotation controls.
+Limbo 0.2.0 adds local file previews and in-app updates for Windows 11 x64.
 
-- Black reader surfaces, neutral text, and restrained blue/violet accents. Removed promotional labels, the title-bar key icon, and the permanent status bar.
-- Hold the floating **Original** button or **\\** to preview original colors. **Ctrl+\\** still toggles split reading.
-- Chapter rows have subtle separators and PDF page labels, including Roman numerals.
-- Fixed blank/displaced annotation icons, oversized color menus, selection loss when clicking highlight actions, and annotation controls appearing above comment dialogs.
-- Background autosave no longer ends the current editing session. Annotation listing visits existing editors once rather than scanning every document page on each refresh.
+- Standard-user startup uses a fresh WebView2 profile, with a native recovery dialog if the reader fails to load. Native close gives open documents time to save.
+- Limbo uses a distinct Windows executable identity to reduce false matches with the game LIMBO.
+- Open PowerPoint, Word, and Excel documents as read-only pages with optional LibreOffice. Open common images, plain text, and Markdown directly.
+- Use **Check for updates** in the app menu to check GitHub and install a signed update.
 
-To update, close Limbo, run **Limbo-Setup.exe**, and open **Limbo** from Start. Drafts and reading positions remain in the application-data folder.
-
-Windows 11 x64. The installer is per-user and unsigned; Windows may display a reputation warning. WebView2 can be installed automatically if missing. Smart Dark preserves scans and complex artwork in their original colors. Reading colors are never written into exported PDFs.
-
-See the README and validation notes for tested behavior and remaining limitations.
+Close any running Limbo windows, download **Limbo-Setup.exe**, run it, and open **Limbo** from Start. This first update from 0.1.2 needs the manual installer. Later updates can install in the app.

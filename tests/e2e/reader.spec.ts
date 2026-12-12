@@ -6,7 +6,7 @@ const sample = path.resolve("tests/fixtures/Reading sample.pdf"),
 async function open(page: any, files: string | string[]) {
   const chooser = page.waitForEvent("filechooser");
   await page
-    .getByRole("button", { name: "Open PDF (Ctrl+O)", exact: true })
+    .getByRole("button", { name: "Open file (Ctrl+O)", exact: true })
     .click();
   await (await chooser).setFiles(files);
   await expect(page.locator(".loading-overlay")).toHaveCount(0);
@@ -141,7 +141,7 @@ test("compact welcome fits 360 pixels", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/");
   await expect(
-    page.getByRole("button", { name: "Open a PDF Ctrl O" }),
+    page.getByRole("button", { name: "Open files Ctrl O" }),
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     360,

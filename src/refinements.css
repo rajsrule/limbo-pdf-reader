@@ -316,6 +316,82 @@ textarea:focus-visible,
 .pdfViewer .editToolbar .dropdown {
   min-width: 0;
 }
+.toast {
+  white-space: pre-line;
+}
+.local-preview {
+  color: #e4e4e4;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.local-preview-body {
+  flex: 1;
+  overflow: auto;
+  padding: 14px;
+  min-height: 0;
+}
+.local-preview .reader-toolbar > button:not(.tool),
+.preview-actions button,
+.preview-message > button {
+  padding: 6px 10px;
+  border: 1px solid #333;
+  border-radius: 5px;
+}
+.preview-message {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  color: #bdbfc7;
+}
+.preview-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.image-layout {
+  position: relative;
+  margin: 0 auto;
+  overflow: hidden;
+}
+.image-layout img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+}
+.local-text {
+  max-width: 76ch;
+  margin: 22px auto;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.local-text pre {
+  font: inherit;
+  font-family: Consolas, monospace;
+  white-space: pre-wrap;
+}
+.local-text.no-wrap {
+  max-width: none;
+  white-space: nowrap;
+  width: max-content;
+  min-width: 100%;
+}
+.local-text.no-wrap pre {
+  white-space: pre;
+}
+.local-text a {
+  color: #a6bdf4;
+}
+.update-dialog pre {
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+  font: inherit;
+}
 .focus-mode .preview-button {
   opacity: 0.25;
 }

@@ -1,4 +1,9 @@
+mod formats;
+mod lifecycle;
+mod office;
 mod snap;
+mod updates;
+use formats::{Converted, Kind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -6,7 +11,10 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{ipc::Response, Emitter, Manager, State, WebviewWindow};
@@ -22,11 +30,22 @@ struct DocumentInfo {
     modified: u64,
     owner: String,
     draft_changed: bool,
+    #[serde(default)]
+    kind: Kind,
 }
 struct Session {
     info: DocumentInfo,
     file: File,
     previous_reader: Option<String>,
+    preview: Option<Converted>,
+    conversion: Option<Arc<AtomicBool>>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.conversion {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 impl Session {
     fn readable_by(&self, label: &str) -> bool {
@@ -37,6 +56,7 @@ impl Session {
 struct Payload {
     documents: Vec<DocumentInfo>,
     reading: HashMap<String, serde_json::Value>,
+    errors: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Recent {
@@ -129,23 +149,22 @@ fn open_file(app: &tauri::AppHandle, path: &str, owner: &str) -> Result<Document
         .find(|s| Path::new(&s.info.path) == canonical)
     {
         let info = session.info.clone();
+        drop(sessions);
         if let Some(window) = app.get_webview_window(&info.owner) {
             let _ = window.unminimize();
             let _ = window.set_focus();
-            let _ = window.emit("focus-document", &info.id);
+            let _ = window.emit_to(&info.owner, "focus-document", &info.id);
         }
         return Ok(info);
     }
     let mut file = File::open(&canonical).map_err(err)?;
     let meta = file.metadata().map_err(err)?;
     if !meta.is_file() {
-        return Err("Choose a PDF file, not a folder.".into());
+        return Err("Choose a file, not a folder.".into());
     }
     let mut header = [0u8; 1024];
     let n = file.read(&mut header).map_err(err)?;
-    if !header[..n].windows(5).any(|x| x == b"%PDF-") {
-        return Err("This file does not contain a valid PDF header.".into());
-    }
+    let kind = Kind::detect(&canonical, &header[..n], meta.len())?;
     let modified = meta
         .modified()
         .map_err(err)?
@@ -160,13 +179,14 @@ fn open_file(app: &tauri::AppHandle, path: &str, owner: &str) -> Result<Document
     hash.update(&header[..n]);
     let identity = format!("{:x}", hash.finalize());
     let mut history = recents(app);
-    let draft_changed = history
-        .iter()
-        .find(|r| r.path == path_string)
-        .is_some_and(|r| {
-            r.identity != identity
-                && record_path(app, &r.identity, "draft").is_ok_and(|p| p.exists())
-        });
+    let draft_changed = kind == Kind::Pdf
+        && history
+            .iter()
+            .find(|r| r.path == path_string)
+            .is_some_and(|r| {
+                r.identity != identity
+                    && record_path(app, &r.identity, "draft").is_ok_and(|p| p.exists())
+            });
     let info = DocumentInfo {
         id: uuid::Uuid::new_v4().to_string(),
         name: canonical
@@ -180,6 +200,7 @@ fn open_file(app: &tauri::AppHandle, path: &str, owner: &str) -> Result<Document
         modified,
         owner: owner.into(),
         draft_changed,
+        kind,
     };
     history.retain(|r| r.path != info.path);
     history.insert(
@@ -192,16 +213,20 @@ fn open_file(app: &tauri::AppHandle, path: &str, owner: &str) -> Result<Document
         },
     );
     history.truncate(16);
-    atomic_write(
-        &data_dir(app)?.join("recent.json"),
-        &serde_json::to_vec(&history).map_err(err)?,
-    )?;
+    if let Ok(dir) = data_dir(app) {
+        let _ = atomic_write(
+            &dir.join("recent.json"),
+            &serde_json::to_vec(&history).map_err(err)?,
+        );
+    }
     sessions.insert(
         info.id.clone(),
         Session {
             info: info.clone(),
             file,
             previous_reader: None,
+            preview: None,
+            conversion: None,
         },
     );
     Ok(info)
@@ -231,6 +256,7 @@ fn read_document(
     id: String,
     begin: u64,
     end: u64,
+    preview: Option<bool>,
 ) -> Result<Response, String> {
     let mut sessions = store.sessions.lock().map_err(err)?;
     let session = sessions
@@ -245,14 +271,23 @@ fn read_document(
         .unwrap_or_default()
         .as_millis() as u64;
     if meta.len() != session.info.size || modified != session.info.modified {
-        return Err("The source PDF changed while reading. Reopen it to read the updated file; your local draft is preserved.".into());
+        return Err("The source file changed. Reopen it to read the new version.".into());
     }
-    if begin > end || end > session.info.size || end - begin > 16 * 1024 * 1024 {
-        return Err("Invalid PDF byte range.".into());
+    let (file, size) = if preview.unwrap_or(false) {
+        let result = session
+            .preview
+            .as_mut()
+            .ok_or("The Office preview is unavailable.")?;
+        (&mut result.file, result.size)
+    } else {
+        (&mut session.file, session.info.size)
+    };
+    if begin > end || end > size || end - begin > 16 * 1024 * 1024 {
+        return Err("Invalid document byte range.".into());
     }
     let mut bytes = vec![0; (end - begin) as usize];
-    session.file.seek(SeekFrom::Start(begin)).map_err(err)?;
-    session.file.read_exact(&mut bytes).map_err(err)?;
+    file.seek(SeekFrom::Start(begin)).map_err(err)?;
+    file.read_exact(&mut bytes).map_err(err)?;
     Ok(Response::new(bytes))
 }
 #[tauri::command]
@@ -314,6 +349,9 @@ fn write_draft(
     };
     let mut sessions = store.sessions.lock().map_err(err)?;
     let info = &owned(&mut sessions, id, &window)?.info;
+    if info.kind != Kind::Pdf {
+        return Err("Annotations can only be saved for PDF files.".into());
+    }
     if !bytes.starts_with(b"%PDF-") {
         return Err("The annotation draft was not a PDF.".into());
     }
@@ -329,6 +367,9 @@ fn export_document(
 ) -> Result<(), String> {
     let mut sessions = store.sessions.lock().map_err(err)?;
     let session = owned(&mut sessions, &id, &window)?;
+    if session.info.kind != Kind::Pdf {
+        return Err("Annotated export is available for PDF files.".into());
+    }
     let destination = PathBuf::from(&path);
     if !destination.is_absolute() {
         return Err("Choose an absolute export path.".into());
@@ -387,14 +428,6 @@ fn close_document(store: State<Store>, window: WebviewWindow, id: String) -> Res
     Ok(())
 }
 #[tauri::command]
-fn close_window_documents(store: State<Store>, window: WebviewWindow) {
-    store
-        .sessions
-        .lock()
-        .unwrap()
-        .retain(|_, s| s.info.owner != window.label());
-}
-#[tauri::command]
 async fn transfer_document(
     app: tauri::AppHandle,
     window: WebviewWindow,
@@ -417,13 +450,16 @@ async fn transfer_document(
         Payload {
             documents: vec![info.clone()],
             reading: HashMap::from([(id.clone(), reading)]),
+            ..Default::default()
         },
     );
     let (sender, receiver) = tokio::sync::oneshot::channel();
     store.ready.lock().unwrap().insert(label.clone(), sender);
     let destination =
         tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
-            .title("Limbo")
+            .title(lifecycle::TITLE)
+            .visible(false)
+            .data_directory(lifecycle::profile(&app))
             .inner_size(1000.0, 760.0)
             .min_inner_size(360.0, 360.0)
             .decorations(false)
@@ -475,6 +511,7 @@ fn receive_paths(app: &tauri::AppHandle, args: Vec<String>, cwd: &str) {
             .unwrap_or_else(|| "main".into())
     };
     let mut documents = Vec::new();
+    let mut errors = Vec::new();
     for value in args.into_iter().skip(1).filter(|s| !s.starts_with('-')) {
         let path = Path::new(&value);
         let full = if path.is_absolute() {
@@ -482,20 +519,22 @@ fn receive_paths(app: &tauri::AppHandle, args: Vec<String>, cwd: &str) {
         } else {
             Path::new(cwd).join(path)
         };
-        if let Ok(info) = open_file(app, &full.to_string_lossy(), &label) {
-            if info.owner == label {
-                documents.push(info);
-            }
+        match open_file(app, &full.to_string_lossy(), &label) {
+            Ok(info) if info.owner == label => documents.push(info),
+            Ok(_) => (),
+            Err(error) => errors.push(format!("{value}: {error}")),
         }
     }
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.unminimize();
         let _ = window.set_focus();
-        if !documents.is_empty() {
-            let _ = window.emit(
+        if !documents.is_empty() || !errors.is_empty() {
+            let _ = window.emit_to(
+                &label,
                 "open-documents",
                 Payload {
                     documents,
+                    errors,
                     ..Default::default()
                 },
             );
@@ -531,18 +570,24 @@ fn local_navigation(url: &tauri::Url) -> bool {
     url.username().is_empty() && url.password().is_none() && (bundled || development)
 }
 pub fn run() {
-    tauri::Builder::default()
+    #[cfg(windows)]
+    lifecycle::set_app_id();
+    let mut context = tauri::generate_context!();
+    let mut main = context.config().app.windows[0].clone();
+    main.visible = false;
+    context.config_mut().app.windows[0].create = false;
+    let result = tauri::Builder::default()
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("local-navigation")
                 .on_navigation(|_, url| local_navigation(url))
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            receive_paths(app, args, &cwd)
-        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
+        .manage(lifecycle::Lifecycle::default())
+        .manage(updates::Updates::default())
         .invoke_handler(tauri::generate_handler![
             open_document,
             read_document,
@@ -557,40 +602,54 @@ pub fn run() {
             window_ready,
             window_focused,
             close_document,
-            close_window_documents,
             transfer_document,
-            snap::set_caption_rect
+            snap::set_caption_rect,
+            lifecycle::ui_ready,
+            lifecycle::save_finished,
+            office::prepare_office,
+            office::cancel_office,
+            office::set_libreoffice,
+            updates::check_update,
+            updates::install_update
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle();
             let store = app.state::<Store>();
-            *store.focused.lock().unwrap() = "main".into();
-            let mut documents = Vec::new();
-            for path in std::env::args().skip(1).filter(|s| !s.starts_with('-')) {
-                if let Ok(info) = open_file(handle, &path, "main") {
-                    documents.push(info);
-                }
+            if !lifecycle::claim(handle).map_err(std::io::Error::other)? {
+                handle.exit(0);
+                return Ok(());
             }
-            store.initial.lock().unwrap().insert(
-                "main".into(),
-                Payload {
-                    documents,
-                    ..Default::default()
-                },
-            );
-            if let Some(window) = app.get_webview_window("main") {
-                snap::install(&window);
+            *store.focused.lock().unwrap() = "main".into();
+            lifecycle::log("creating main WebView2 window");
+            lifecycle::watchdog(handle.clone());
+            match tauri::WebviewWindowBuilder::from_config(app, &main)?
+                .data_directory(lifecycle::profile(handle))
+                .build()
+            {
+                Ok(window) => {
+                    snap::install(&window);
+                }
+                Err(error) => lifecycle::startup_failed(
+                    handle.clone(),
+                    &format!("WebView2 could not open: {error}"),
+                ),
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                let store = window.state::<Store>();
-                release_window(&store, window.label());
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => lifecycle::on_close(window, api),
+            tauri::WindowEvent::Destroyed => {
+                lifecycle::destroyed(window.app_handle(), window.label());
+                release_window(&window.state::<Store>(), window.label());
             }
+            _ => (),
         })
-        .run(tauri::generate_context!())
-        .expect("Could not launch Limbo");
+        .run(context);
+    if let Err(error) = result {
+        let message = format!("Limbo could not start.\n\n{error}");
+        lifecycle::log(&message);
+        lifecycle::native_error(&message);
+    }
 }
 
 #[cfg(test)]
@@ -638,9 +697,12 @@ mod tests {
                     modified: 0,
                     owner: "destination".into(),
                     draft_changed: false,
+                    kind: Kind::Pdf,
                 },
                 file: File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../LICENSE")).unwrap(),
                 previous_reader: Some("source".into()),
+                preview: None,
+                conversion: None,
             },
         );
         let (sender, mut receiver) = tokio::sync::oneshot::channel();
@@ -681,9 +743,12 @@ mod tests {
                 modified: 0,
                 owner: "destination".into(),
                 draft_changed: false,
+                kind: Kind::Pdf,
             },
             file: File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../LICENSE")).unwrap(),
             previous_reader: Some("source".into()),
+            preview: None,
+            conversion: None,
         };
         assert!(session.readable_by("source"));
         assert!(session.readable_by("destination"));

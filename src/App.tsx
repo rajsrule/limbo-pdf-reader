@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { Reader } from "./Reader";
+import { LocalReader, OfficeReader } from "./OtherReader";
 import { version } from "../package.json";
 import { Icon, ToolButton } from "./Icon";
 import {
-  choosePdfs,
+  chooseFiles,
+  openBatch,
+  isOffice,
   clearRecents,
   desktop,
   openBrowserFile,
@@ -31,6 +34,12 @@ interface Dialog {
   resolve: (text: string | null) => void;
 }
 const emptyGroup = (): Group => ({ tabs: [], active: null });
+type Available = { version: string; notes: string };
+type UpdateProgress = {
+  phase: "download" | "save" | "install";
+  received: number;
+  total?: number;
+};
 export default function App() {
   const [groups, setGroups] = useState<Group[]>([emptyGroup()]),
     [focused, setFocused] = useState(0),
@@ -57,6 +66,14 @@ export default function App() {
   const [maximized, setMaximized] = useState(false),
     [busy, setBusy] = useState(false);
   const [transferring, setTransferring] = useState(false);
+  const [updates, setUpdates] = useState(false);
+  const [available, setAvailable] = useState<Available | null>(null);
+  const [updateMessage, setUpdateMessage] = useState("");
+  const [updating, setUpdating] = useState(false);
+  const [savingWindow, setSavingWindow] = useState(false);
+  const saveLock = useRef(false);
+  const dialogRef = useRef(dialog);
+  dialogRef.current = dialog;
   const tabDrag = useRef<{
     id: string;
     x: number;
@@ -93,6 +110,7 @@ export default function App() {
   const activeReader = () =>
     readers.current.get(groupRef.current[focusedRef.current]?.active || "");
   const serialize = (job: () => Promise<void>) => {
+    if (saveLock.current) return;
     operations.current = operations.current.then(job).catch(onError);
   };
   const flushGroup = async (index: number) => {
@@ -105,11 +123,7 @@ export default function App() {
     states?: Record<string, ReadingState>,
   ) => {
     for (const info of infos) {
-      if (
-        (info as any).owner &&
-        (info as any).owner !== appWindow.current?.label
-      )
-        continue;
+      if (info.owner && info.owner !== appWindow.current?.label) continue;
       const existing = groupRef.current.findIndex((g) =>
         g.tabs.some((t) => t.info.id === info.id),
       );
@@ -119,7 +133,13 @@ export default function App() {
       }
       const state = {
         ...defaultReading(),
-        ...(await readState(info)),
+        ...(isOffice(info.kind)
+          ? { mode: "original" as const, single: info.kind === "pptx" }
+          : {}),
+        ...(await readState(info).catch((error) => {
+          onError(error);
+          return null;
+        })),
         ...states?.[info.id],
       };
       await flushGroup(groupIndex);
@@ -140,15 +160,65 @@ export default function App() {
     }
     setRecents(await recentFiles());
   };
+  const addBatch = async (
+    batch: { documents: DocumentInfo[]; errors?: string[] },
+    index?: number,
+    states?: Record<string, ReadingState>,
+  ) => {
+    await addDocuments(batch.documents, index, states);
+    if (batch.errors?.length) setToast(batch.errors.join("\n"));
+  };
   const openFiles = () =>
     serialize(async () => {
       setBusy(true);
       try {
-        await addDocuments(await choosePdfs());
+        await addBatch(await chooseFiles());
       } finally {
         setBusy(false);
       }
     });
+  const checkUpdate = async () => {
+    setAppMenu(false);
+    setUpdates(true);
+    setUpdating(true);
+    setAvailable(null);
+    setUpdateMessage("Checking GitHub…");
+    try {
+      const update = await invoke<Available | null>("check_update");
+      setAvailable(update);
+      setUpdateMessage(
+        update
+          ? `Limbo ${update.version} is available.`
+          : "Limbo is up to date.",
+      );
+    } catch (error) {
+      setUpdateMessage(String(error));
+    } finally {
+      setUpdating(false);
+    }
+  };
+  const installUpdate = async () => {
+    const progress = new Channel<UpdateProgress>();
+    progress.onmessage = ({ phase, received, total }) => {
+      if (phase === "save") setUpdateMessage("Saving open documents…");
+      else if (phase === "install") setUpdateMessage("Installing update…");
+      else
+        setUpdateMessage(
+          total
+            ? `Downloading… ${Math.min(100, Math.round((received / total) * 100))}%`
+            : "Downloading…",
+        );
+    };
+    setUpdating(true);
+    setUpdateMessage("Downloading…");
+    try {
+      await invoke("install_update", { progress });
+    } catch (error) {
+      setUpdateMessage(String(error));
+    } finally {
+      setUpdating(false);
+    }
+  };
   const activate = async (index: number, id: string) => {
     if (groupRef.current[index]?.active !== id) await flushGroup(index);
     setGroups((current) => {
@@ -313,11 +383,12 @@ export default function App() {
           await listen<{
             documents: DocumentInfo[];
             reading?: Record<string, ReadingState>;
+            errors?: string[];
           }>("open-documents", (event) =>
             serialize(async () => {
-              await addDocuments(
-                event.payload.documents,
-                0,
+              await addBatch(
+                event.payload,
+                focusedRef.current,
                 event.payload.reading,
               );
             }),
@@ -338,29 +409,39 @@ export default function App() {
             else if (event.payload.type === "drop") {
               setDragging(false);
               serialize(async () => {
-                const infos: DocumentInfo[] = [];
-                for (const path of event.payload.type === "drop"
-                  ? event.payload.paths
-                  : []) {
-                  if (/\.pdf$/i.test(path)) infos.push(await openPath(path));
-                }
-                await addDocuments(infos);
+                if (event.payload.type === "drop")
+                  await addBatch(
+                    await openBatch(event.payload.paths, openPath),
+                  );
               });
             }
           }),
         );
         keep(
-          await appWindow.current!.onCloseRequested(async (event) => {
-            event.preventDefault();
-            try {
-              await operations.current;
-              for (const reader of readers.current.values())
-                await reader.flush();
-              await invoke("close_window_documents");
-              await appWindow.current!.destroy();
-            } catch (error) {
-              onError(error);
-            }
+          await listen<string>(
+            "limbo-save-window",
+            async ({ payload: ticket }) => {
+              saveLock.current = true;
+              setSavingWindow(true);
+              let error: string | null = null;
+              try {
+                if (dialogRef.current)
+                  throw new Error("Finish or cancel the open dialog first.");
+                await operations.current;
+                await Promise.all(
+                  [...readers.current.values()].map((reader) => reader.flush()),
+                );
+              } catch (problem) {
+                error = String(problem);
+              }
+              await invoke("save_finished", { ticket, error }).catch(onError);
+            },
+          ),
+        );
+        keep(
+          await listen("limbo-save-release", () => {
+            saveLock.current = false;
+            setSavingWindow(false);
           }),
         );
         keep(
@@ -378,8 +459,9 @@ export default function App() {
           reading: Record<string, ReadingState>;
         }>("initial_documents");
         if (!stopped) {
+          await invoke("ui_ready");
           pendingWindowAck.current = payload.documents.length > 0;
-          await addDocuments(payload.documents, 0, payload.reading);
+          await addBatch(payload, 0, payload.reading);
           if (!payload.documents.length) await invoke("window_ready");
         }
       };
@@ -392,6 +474,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (saveLock.current) return;
       const input = (event.target as HTMLElement)?.closest(
         'input,textarea,[contenteditable="true"]',
       );
@@ -413,7 +496,7 @@ export default function App() {
         event.preventDefault();
         if (!event.repeat) {
           previewReader.current = activeReader() || null;
-          previewReader.current?.previewOriginal(true);
+          previewReader.current?.previewOriginal?.(true);
         }
         return;
       }
@@ -465,7 +548,7 @@ export default function App() {
         setTabMenu(null);
       } else if (ctrl && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        activeReader()?.search("");
+        activeReader()?.search?.("");
         setTimeout(
           () =>
             document
@@ -479,19 +562,19 @@ export default function App() {
         event.preventDefault();
         const reader = activeReader();
         if (reader)
-          void (event.shiftKey ? reader.export() : reader.flush()).catch(
+          void (event.shiftKey ? reader.export?.() : reader.flush())?.catch(
             onError,
           );
       } else if (ctrl && event.key.toLowerCase() === "p") {
         event.preventDefault();
-        void activeReader()?.print().catch(onError);
+        void activeReader()?.print?.().catch(onError);
       } else if (ctrl && !input && event.key.toLowerCase() === "d") {
         event.preventDefault();
-        activeReader()?.bookmark();
+        activeReader()?.bookmark?.();
       } else if (!input && event.key === "?") setHelp(true);
     };
     const stopPreview = () => {
-      previewReader.current?.previewOriginal(false);
+      previewReader.current?.previewOriginal?.(false);
       previewReader.current = null;
     };
     const keyup = (event: KeyboardEvent) => {
@@ -540,12 +623,8 @@ export default function App() {
         event.preventDefault();
         setDragging(false);
         serialize(async () =>
-          addDocuments(
-            await Promise.all(
-              Array.from(event.dataTransfer.files)
-                .filter((f) => /\.pdf$/i.test(f.name))
-                .map(openBrowserFile),
-            ),
+          openBatch(Array.from(event.dataTransfer.files), openBrowserFile).then(
+            addBatch,
           ),
         );
       }}
@@ -569,7 +648,7 @@ export default function App() {
         <div className="app-actions">
           <ToolButton
             icon="open"
-            label="Open PDF (Ctrl+O)"
+            label="Open file (Ctrl+O)"
             onClick={openFiles}
             disabled={busy}
           />
@@ -600,8 +679,13 @@ export default function App() {
                   }}
                 >
                   <Icon name="open" />
-                  Open PDF <kbd>Ctrl+O</kbd>
+                  Open files <kbd>Ctrl+O</kbd>
                 </button>
+                {desktop && (
+                  <button onClick={() => void checkUpdate()}>
+                    <Icon name="check" /> Check for updates
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setHelp(true);
@@ -651,7 +735,7 @@ export default function App() {
       </header>
       <main
         className="workspace"
-        inert={!!dialog || help}
+        inert={!!dialog || help || updates || savingWindow}
         style={{
           gridTemplateColumns:
             groups.length === 2 ? `${ratio}fr 5px ${100 - ratio}fr` : "1fr",
@@ -822,7 +906,7 @@ export default function App() {
                   ))}
                   <ToolButton
                     icon="plus"
-                    label="Open another PDF"
+                    label="Open another file"
                     onClick={openFiles}
                   />
                 </div>
@@ -830,21 +914,29 @@ export default function App() {
               {group.active ? (
                 group.tabs
                   .filter((t) => t.info.id === group.active)
-                  .map((tab) => (
-                    <Reader
-                      key={tab.info.id}
-                      ref={(reader) => {
-                        if (reader) readers.current.set(tab.info.id, reader);
-                        else readers.current.delete(tab.info.id);
-                      }}
-                      tab={tab}
-                      onState={(state) => updateState(tab.info.id, state)}
-                      ask={ask}
-                      onError={onError}
-                      onSplit={split}
-                      onReady={acknowledgeReader}
-                    />
-                  ))
+                  .map((tab) => {
+                    const Viewer =
+                      tab.info.kind === "pdf"
+                        ? Reader
+                        : isOffice(tab.info.kind)
+                          ? OfficeReader
+                          : LocalReader;
+                    return (
+                      <Viewer
+                        key={tab.info.id}
+                        ref={(reader) => {
+                          if (reader) readers.current.set(tab.info.id, reader);
+                          else readers.current.delete(tab.info.id);
+                        }}
+                        tab={tab}
+                        onState={(state) => updateState(tab.info.id, state)}
+                        ask={ask}
+                        onError={onError}
+                        onSplit={split}
+                        onReady={acknowledgeReader}
+                      />
+                    );
+                  })
               ) : (
                 <Welcome
                   compact={groups.length === 2}
@@ -853,10 +945,7 @@ export default function App() {
                   onRecent={(path) =>
                     serialize(async () => {
                       if (desktop) await addDocuments([await openPath(path)]);
-                      else
-                        setToast(
-                          "Choose the file again using Open PDF in browser preview.",
-                        );
+                      else setToast("Choose the file again using Open files.");
                     })
                   }
                   clear={() =>
@@ -870,6 +959,52 @@ export default function App() {
           </div>
         ))}
       </main>
+      {updates && (
+        <div className="modal-shade">
+          <section
+            className="text-dialog update-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-title"
+          >
+            <h2 id="update-title">Limbo updates</h2>
+            <p>Installed version {version}</p>
+            <p role="status">{updateMessage}</p>
+            {available?.notes && (
+              <details>
+                <summary>Release notes</summary>
+                <pre>{available.notes}</pre>
+              </details>
+            )}
+            <div className="dialog-actions">
+              <button disabled={updating} onClick={() => setUpdates(false)}>
+                Close
+              </button>
+              {!updating &&
+                (available ? (
+                  <button
+                    className="primary-button"
+                    onClick={() => void installUpdate()}
+                  >
+                    Install update
+                  </button>
+                ) : (
+                  <button
+                    className="primary-button"
+                    onClick={() => void checkUpdate()}
+                  >
+                    Check again
+                  </button>
+                ))}
+            </div>
+          </section>
+        </div>
+      )}
+      {savingWindow && !updates && (
+        <div className="transfer-overlay" role="status">
+          Saving open documents…
+        </div>
+      )}
       {focusMode && (
         <button
           className="leave-focus"
@@ -966,7 +1101,7 @@ export default function App() {
             <p>Version {version}</p>
             <div className="shortcut-list">
               {[
-                ["Open PDF", "Ctrl+O"],
+                ["Open files", "Ctrl+O"],
                 ["Search document", "Ctrl+F"],
                 ["Save local draft", "Ctrl+S"],
                 ["Export annotated copy", "Ctrl+Shift+S"],
@@ -1047,9 +1182,9 @@ function Welcome({
         </h1>
         <button className="primary-button" onClick={open}>
           <Icon name="open" size={18} />
-          Open a PDF<span>Ctrl O</span>
+          Open files<span>Ctrl O</span>
         </button>
-        <p className="drop-hint">or drop a PDF anywhere</p>
+        <p className="drop-hint">or drop files anywhere</p>
         {recents.length > 0 && (
           <div className="recents">
             <div className="recents-heading">

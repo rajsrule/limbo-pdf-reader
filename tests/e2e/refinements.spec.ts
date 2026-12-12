@@ -4,7 +4,7 @@ async function open(page: any) {
   await page.goto("/");
   const chooser = page.waitForEvent("filechooser");
   await page
-    .getByRole("button", { name: "Open PDF (Ctrl+O)", exact: true })
+    .getByRole("button", { name: "Open file (Ctrl+O)", exact: true })
     .click();
   await (
     await chooser

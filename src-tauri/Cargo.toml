@@ -1,11 +1,11 @@
 [package]
-name = "limbo"
-version = "0.1.2"
-description = "A quieter place to read PDFs"
+name = "limbo-document-reader"
+version = "0.2.0"
+description = "Limbo Document Reader"
 authors = ["rajsrule"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.91"
 
 [lib]
 name = "limbo_lib"
@@ -13,20 +13,24 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.3", features = [] }
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "=2.12.3", features = [] }
 tauri-plugin-dialog = "=2.6.0"
 tauri-plugin-opener = "=2.5.3"
-tauri-plugin-single-instance = "=2.4.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["sync", "time"] }
+tauri-plugin-updater = "=2.14.1"
+tempfile = "=3.27.0"
+roxmltree = "=0.21.1"
+zip = { version = "=4.6.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [profile.release]
 panic = "abort"

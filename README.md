@@ -6,11 +6,18 @@
 
 ## Install
 
-Download **[Limbo-Setup.exe from Releases](https://github.com/rajsrule/limbo-pdf-reader/releases/latest)** and run it. Limbo installs for your Windows account, adds a Start menu entry, and registers as an **Open with** option for PDFs. Open Limbo and drop in a PDF, or right-click a PDF → Open with → Limbo. Choosing it as your default reader remains your choice in Windows Settings.
+Download **[Limbo-Setup.exe from Releases](https://github.com/rajsrule/limbo-pdf-reader/releases/latest)** and run it. Close any older Limbo windows first, then open **Limbo** from Start. Limbo installs for your Windows account and adds **Limbo Document Reader** to Explorer’s **Open with** options without changing your default apps.
 
 Windows 11 x64 is the initial target. The installer uses Microsoft Edge WebView2 already installed on most Windows 11 systems and can obtain it from Microsoft if missing. Reading works offline after setup. Initial releases are unsigned and may show a Windows reputation warning.
 
+Use the app menu → **Check for updates** → **Install update**. The app contacts GitHub only when you check or install. Install 0.2.0 manually if you’re on 0.1.2 or earlier.
+
+If Limbo cannot start, try the fresh profile option in its startup dialog. The startup log is at `%LOCALAPPDATA%\LimboDocumentReader\startup.log`. WebView2 profiles are stored separately from drafts and reading positions.
+
 ## Reading
+
+- **Office:** PPTX, DOCX, and XLSX open as read-only pages using [LibreOffice](https://www.libreoffice.org/download/), installed separately. Use **Locate LibreOffice** if it’s in a custom folder. Slides are static and Excel uses sheet print layouts. Fonts and layouts can differ from Microsoft Office. Documents with external media, macros, or embedded objects can be exported to PDF and opened in Limbo.
+- **Images and text:** PNG, JPEG, WebP, BMP and GIF support fit, zoom, and rotation. TXT and Markdown support find and wrapping. Markdown skips raw HTML and remote images.
 
 - **Smart Dark:** neutral paper becomes black and neutral ink becomes soft white, while colors and embedded images retain their original pixels. Already-dark pages, scans, and complex artwork are preserved. Choose **Original** or **Full Invert** whenever needed; hold the floating **Original** button or **\\** for a temporary comparison.
 - **Your place, remembered:** page, zoom, rotation, color mode, bookmarks, and per-page original-color overrides are stored locally.
@@ -70,7 +77,7 @@ node scripts/notices.mjs
 npm run tauri build -- --bundles nsis
 ```
 
-The setup executable appears under `src-tauri/target/release/bundle/nsis/`. A tagged `v*` push runs the Windows release workflow and publishes `Limbo-Setup.exe` plus its SHA-256 checksum.
+The setup executable appears under `src-tauri/target/release/bundle/nsis/`. See [Publishing a release](docs/PUBLISHING.md) for signing and release steps.
 
 For frontend-only development, `npm run dev` opens a browser-compatible reader. Native file associations, window transfer, and Windows Snap Layouts require the desktop build. Browser preview stores drafts in browser storage, which has smaller quotas.
 
@@ -91,7 +98,7 @@ Fixtures are original generated documents covering digital text, dark pages, col
 
 `scripts/prepare-pdf.mjs` deterministically prepares the pinned PDF.js compatibility build and local assets. It asserts every renderer replacement occurs exactly once, so upstream changes fail installation rather than silently damaging color rendering. The isolated hooks remap only low-chroma solid drawing colors and the implicit page background. Image drawing is untouched. Page analysis is cached and advanced compositing uses original rendering. This is a conservative reading aid, not a promise of semantic understanding of every PDF's artwork.
 
-Insertable note pages, OCR, cloud sync, AI chat, PDF text editing, and auto-updates are outside this release.
+Insertable note pages, OCR, cloud sync, AI chat, and PDF text editing are outside this release.
 
 ## License
 

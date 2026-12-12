@@ -2,34 +2,87 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { PDFDataRangeTransport } from "./vendor/pdf.mjs";
-import type { DocumentInfo, ReadingState, RecentFile } from "./types";
+import type {
+  DocumentInfo,
+  DocumentKind,
+  ReadingState,
+  RecentFile,
+} from "./types";
 export const desktop = isTauri();
 const browserFiles = new Map<string, Uint8Array>();
 const key = (id: string, kind: string) => `limbo:${kind}:${id}`;
-export async function choosePdfs(): Promise<DocumentInfo[]> {
+const extensions: Record<string, DocumentKind> = {
+  pdf: "pdf",
+  pptx: "pptx",
+  docx: "docx",
+  xlsx: "xlsx",
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  webp: "image",
+  bmp: "image",
+  gif: "image",
+  txt: "text",
+  md: "markdown",
+  markdown: "markdown",
+};
+export const isOffice = (kind: DocumentKind) =>
+  kind === "pptx" || kind === "docx" || kind === "xlsx";
+export async function openBatch<T>(
+  files: T[],
+  openFile: (file: T) => Promise<DocumentInfo>,
+) {
+  const documents: DocumentInfo[] = [];
+  const errors: string[] = [];
+  for (const file of files) {
+    try {
+      documents.push(await openFile(file));
+    } catch (error) {
+      errors.push(
+        `${file instanceof File ? file.name : file}: ${String(error).replace(/^Error: /, "")}`,
+      );
+    }
+  }
+  return { documents, errors };
+}
+export async function chooseFiles() {
   if (desktop) {
     const paths = await open({
       multiple: true,
-      filters: [{ name: "PDF documents", extensions: ["pdf"] }],
+      filters: [
+        { name: "Supported files", extensions: Object.keys(extensions) },
+      ],
     });
     return paths
-      ? Promise.all((Array.isArray(paths) ? paths : [paths]).map(openPath))
-      : [];
+      ? openBatch(Array.isArray(paths) ? paths : [paths], openPath)
+      : { documents: [], errors: [] };
   }
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".pdf,application/pdf";
-    input.multiple = true;
-    input.onchange = async () =>
-      resolve(
-        await Promise.all(Array.from(input.files || []).map(openBrowserFile)),
+  return new Promise<{ documents: DocumentInfo[]; errors: string[] }>(
+    (resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = Object.keys(extensions)
+        .map((ext) => "." + ext)
+        .join(",");
+      input.multiple = true;
+      input.onchange = async () =>
+        resolve(
+          await openBatch(Array.from(input.files || []), openBrowserFile),
+        );
+      input.addEventListener("cancel", () =>
+        resolve({ documents: [], errors: [] }),
       );
-    input.addEventListener("cancel", () => resolve([]));
-    input.click();
-  });
+      input.click();
+    },
+  );
 }
 export async function openBrowserFile(file: File): Promise<DocumentInfo> {
+  const kind = extensions[file.name.split(".").at(-1)?.toLowerCase() || ""];
+  if (!kind) throw new Error("Unsupported file type.");
+  if (kind === "image" && file.size > 64 * 1024 * 1024)
+    throw new Error("Images up to 64 MiB are supported.");
+  if ((kind === "text" || kind === "markdown") && file.size > 4 * 1024 * 1024)
+    throw new Error("Text files up to 4 MiB are supported.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const identity = Array.from(new Uint8Array(hash))
@@ -43,24 +96,60 @@ export async function openBrowserFile(file: File): Promise<DocumentInfo> {
     size: file.size,
     path: file.name,
     modified: file.lastModified,
+    kind,
   };
 }
 export const openPath = (path: string): Promise<DocumentInfo> =>
   invoke("open_document", { path });
+export const prepareOffice = (id: string) =>
+  invoke<number>("prepare_office", { id });
+export async function locateLibreOffice() {
+  const path = await open({
+    filters: [{ name: "LibreOffice executable", extensions: ["exe", "com"] }],
+  });
+  if (!path || typeof path !== "string") return false;
+  await invoke("set_libreoffice", { path });
+  return true;
+}
+async function readRange(
+  id: string,
+  begin: number,
+  end: number,
+  preview = false,
+) {
+  return new Uint8Array(
+    await invoke<ArrayBuffer>("read_document", { id, begin, end, preview }),
+  );
+}
+export async function readLocal(info: DocumentInfo) {
+  if (!desktop) return browserFiles.get(info.id)!.slice();
+  const result = new Uint8Array(info.size);
+  for (let begin = 0; begin < info.size; begin += 8 * 1024 * 1024)
+    result.set(
+      await readRange(
+        info.id,
+        begin,
+        Math.min(begin + 8 * 1024 * 1024, info.size),
+      ),
+      begin,
+    );
+  return result;
+}
 export class NativeRange extends PDFDataRangeTransport {
   private stopped = false;
   constructor(
     private info: DocumentInfo,
     initial: Uint8Array,
     private fail: (error: Error) => void,
+    private preview: boolean,
   ) {
     super(info.size, initial, false);
     this.transportReady(null);
   }
   requestDataRange(begin: number, end: number) {
-    invoke<ArrayBuffer>("read_document", { id: this.info.id, begin, end })
+    readRange(this.info.id, begin, end, this.preview)
       .then((bytes) => {
-        if (!this.stopped) this.onDataRange(begin, new Uint8Array(bytes));
+        if (!this.stopped) this.onDataRange(begin, bytes);
       })
       .catch((e) => {
         if (!this.stopped) this.fail(new Error(String(e)));
@@ -70,18 +159,29 @@ export class NativeRange extends PDFDataRangeTransport {
     this.stopped = true;
   }
 }
-export async function source(info: DocumentInfo, fail: (e: Error) => void) {
+export async function source(
+  info: DocumentInfo,
+  fail: (e: Error) => void,
+  previewSize?: number,
+) {
+  if (!desktop && isOffice(info.kind))
+    throw new Error("Open this Office file in the Windows app.");
   if (!desktop) return { data: browserFiles.get(info.id)!.slice() };
-  const initial = new Uint8Array(
-    await invoke<ArrayBuffer>("read_document", {
-      id: info.id,
-      begin: 0,
-      end: Math.min(info.size, 65536),
-    }),
+  const size = previewSize ?? info.size;
+  const initial = await readRange(
+    info.id,
+    0,
+    Math.min(size, 65536),
+    previewSize !== undefined,
   );
   return {
-    range: new NativeRange(info, initial, fail),
-    length: info.size,
+    range: new NativeRange(
+      { ...info, size },
+      initial,
+      fail,
+      previewSize !== undefined,
+    ),
+    length: size,
     disableAutoFetch: true,
     disableStream: true,
   };

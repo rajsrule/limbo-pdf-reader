@@ -51,9 +51,10 @@ interface Props {
   onError: (error: unknown) => void;
   onSplit: () => void;
   onReady: () => void;
+  officePreview?: number;
 }
 export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
-  { tab, onState, ask, onError, onSplit, onReady },
+  { tab, onState, ask, onError, onSplit, onReady, officePreview },
   ref,
 ) {
   const container = useRef<HTMLDivElement>(null),
@@ -64,6 +65,7 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
     doc: pdfjs.PDFDocumentProxy;
     ui: AnnotationEditorUIManager | null;
   } | null>(null);
+  const readOnly = officePreview !== undefined;
   const state = useRef<ReadingState>({ ...tab.state });
   const [reading, setReading] = useState(state.current);
   const [status, setStatus] = useState("Opening document…"),
@@ -136,7 +138,7 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
         await writeState(tab.info, state.current);
         savedReading.current = readingJson;
       }
-      if (hash === savedHash.current) return;
+      if (readOnly || hash === savedHash.current) return;
       if (alive.current) setSaveStatus("Saving…");
       const bytes = await e.doc.saveDocument();
       await writeDraft(tab.info, bytes);
@@ -189,6 +191,7 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
     });
   };
   const changeTool = (value: "select" | "highlight" | "comment") => {
+    if (readOnly) return;
     const e = engine.current;
     if (!e?.ui) return;
     setTool(value);
@@ -338,7 +341,7 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
     },
     state: () => state.current,
     flush,
-    export: exportCurrent,
+    export: readOnly ? undefined : exportCurrent,
     print,
     navigate,
     zoom: (value) => {
@@ -382,13 +385,18 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
       task: pdfjs.PDFDocumentLoadingTask | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     const setup = async () => {
-      const draft = await readDraft(tab.info);
+      const draft = readOnly ? null : await readDraft(tab.info);
       const input = draft
         ? { data: draft }
-        : await source(tab.info, (error) => {
-            onError(error);
-            void task?.destroy();
-          });
+        : await source(
+            tab.info,
+            (error) => {
+              onError(error);
+              setFailure(error.message);
+              void task?.destroy();
+            },
+            officePreview,
+          );
       if (disposed) return;
       task = pdfjs.getDocument({
         ...input,
@@ -533,16 +541,20 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
         eventBus: bus,
         linkService: links,
         findController: find,
-        annotationEditorMode: pdfjs.AnnotationEditorType.NONE,
+        annotationEditorMode: readOnly
+          ? pdfjs.AnnotationEditorType.DISABLE
+          : pdfjs.AnnotationEditorType.NONE,
         annotationEditorHighlightColors:
           "Violet=#bca2f5,Gold=#f2ce76,Mint=#86d4b2",
-        annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS,
+        annotationMode: readOnly
+          ? pdfjs.AnnotationMode.ENABLE
+          : pdfjs.AnnotationMode.ENABLE_FORMS,
         removePageBorders: true,
         maxCanvasPixels: 8 * 1024 * 1024,
         enableDetailCanvas: false,
         imagesRightClickMinSize: -1,
         enableAutoLinking: false,
-        enableHighlightFloatingButton: true,
+        enableHighlightFloatingButton: !readOnly,
         commentManager,
       } as any);
       engine.current = { viewer, bus, doc, ui: null };
@@ -884,26 +896,28 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
           <option value="original">☼ Original</option>
           <option value="invert">◐ Full Invert</option>
         </select>
-        <div className="tool-cluster markup-tools">
-          <ToolButton
-            icon="cursor"
-            label="Select text"
-            active={tool === "select"}
-            onClick={() => changeTool("select")}
-          />
-          <ToolButton
-            icon="highlight"
-            label="Highlight text"
-            active={tool === "highlight"}
-            onClick={() => changeTool("highlight")}
-          />
-          <ToolButton
-            icon="comment"
-            label="Comment on selection"
-            active={tool === "comment"}
-            onClick={() => changeTool("comment")}
-          />
-        </div>
+        {!readOnly && (
+          <div className="tool-cluster markup-tools">
+            <ToolButton
+              icon="cursor"
+              label="Select text"
+              active={tool === "select"}
+              onClick={() => changeTool("select")}
+            />
+            <ToolButton
+              icon="highlight"
+              label="Highlight text"
+              active={tool === "highlight"}
+              onClick={() => changeTool("highlight")}
+            />
+            <ToolButton
+              icon="comment"
+              label="Comment on selection"
+              active={tool === "comment"}
+              onClick={() => changeTool("comment")}
+            />
+          </div>
+        )}
         <div className="menu-anchor">
           <ToolButton
             icon="more"
@@ -916,19 +930,23 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
               className="app-menu reader-menu"
               onClick={() => setMore(false)}
             >
-              <button onClick={() => changeTool("select")}>
-                <Icon name="cursor" />
-                Select text
-              </button>
-              <button onClick={() => changeTool("highlight")}>
-                <Icon name="highlight" />
-                Highlight text
-              </button>
-              <button onClick={() => changeTool("comment")}>
-                <Icon name="comment" />
-                Comment on selection
-              </button>
-              <hr />
+              {!readOnly && (
+                <>
+                  <button onClick={() => changeTool("select")}>
+                    <Icon name="cursor" />
+                    Select text
+                  </button>
+                  <button onClick={() => changeTool("highlight")}>
+                    <Icon name="highlight" />
+                    Highlight text
+                  </button>
+                  <button onClick={() => changeTool("comment")}>
+                    <Icon name="comment" />
+                    Comment on selection
+                  </button>
+                  <hr />
+                </>
+              )}
               <button
                 onClick={() => {
                   const rotation = (reading.rotation + 90) % 360;
@@ -987,23 +1005,27 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
                 <Icon name="split" />
                 Split right <kbd>Ctrl+\</kbd>
               </button>
-              <hr />
-              <button onClick={() => engine.current?.ui?.undo()}>
-                <Icon name="undo" />
-                Undo <kbd>Ctrl+Z</kbd>
-              </button>
-              <button onClick={() => engine.current?.ui?.redo()}>
-                <Icon name="redo" />
-                Redo <kbd>Ctrl+Y</kbd>
-              </button>
-              <button onClick={() => run(flush)}>
-                <Icon name="check" />
-                Save local draft <kbd>Ctrl+S</kbd>
-              </button>
-              <button onClick={() => run(exportCurrent)}>
-                <Icon name="export" />
-                Export annotated PDF
-              </button>
+              {!readOnly && (
+                <>
+                  <hr />
+                  <button onClick={() => engine.current?.ui?.undo()}>
+                    <Icon name="undo" />
+                    Undo <kbd>Ctrl+Z</kbd>
+                  </button>
+                  <button onClick={() => engine.current?.ui?.redo()}>
+                    <Icon name="redo" />
+                    Redo <kbd>Ctrl+Y</kbd>
+                  </button>
+                  <button onClick={() => run(flush)}>
+                    <Icon name="check" />
+                    Save local draft <kbd>Ctrl+S</kbd>
+                  </button>
+                  <button onClick={() => run(exportCurrent)}>
+                    <Icon name="export" />
+                    Export annotated PDF
+                  </button>
+                </>
+              )}
               <button onClick={() => run(print)}>
                 <Icon name="print" />
                 Print original colors <kbd>Ctrl+P</kbd>
@@ -1056,18 +1078,20 @@ export const Reader = forwardRef<ReaderHandle, Props>(function Reader(
                 ["thumbnails", "thumbnails"],
                 ["bookmarks", "bookmark"],
                 ["annotations", "comment"],
-              ].map(([id, icon]) => (
-                <ToolButton
-                  key={id}
-                  icon={icon}
-                  label={id[0].toUpperCase() + id.slice(1)}
-                  active={sideTab === id}
-                  onClick={() => {
-                    setSideTab(id);
-                    setMarkup(currentMarkup());
-                  }}
-                />
-              ))}
+              ]
+                .filter(([id]) => !readOnly || id !== "annotations")
+                .map(([id, icon]) => (
+                  <ToolButton
+                    key={id}
+                    icon={icon}
+                    label={id[0].toUpperCase() + id.slice(1)}
+                    active={sideTab === id}
+                    onClick={() => {
+                      setSideTab(id);
+                      setMarkup(currentMarkup());
+                    }}
+                  />
+                ))}
             </div>
             <div className="sidebar-heading">{sideTab}</div>
             <div className="sidebar-content">
