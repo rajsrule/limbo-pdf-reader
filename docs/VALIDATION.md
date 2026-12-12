@@ -1,4 +1,13 @@
-# Validation — Limbo 0.1.2
+# Validation — Limbo
+
+## 0.2.0
+
+- The published Windows installer upgraded 0.1.2 in place. It migrated the executable to `limbo-document-reader.exe`, registered PPTX in Open with, and preserved the PDF default. The reinstalled published build reached WebView2 ready state, received a PDF from a second launch, and closed through the native close handler.
+- On Windows, LibreOffice generated PDF previews from actual PPTX, DOCX, and XLSX files with Unicode filenames and spaces. Source bytes matched before and after conversion. The archive tests reject external image relationships and mismatched file types.
+- Six JavaScript unit tests, eleven browser tests, seven Rust tests including the real-conversion test, and the independent PDF export check passed.
+- The exact installer digest and signed update manifest were verified on the public GitHub release. Game detection in Discord and Xbox Game Bar and the original machine-specific black-screen failure still need confirmation.
+
+## 0.1.2
 
 Validated on Windows 11 x64 using Node 24.19.0, Rust 1.99.1/MSVC, PDF.js 6.4.299 (compatibility build), and Chromium 141 for browser automation.
 
